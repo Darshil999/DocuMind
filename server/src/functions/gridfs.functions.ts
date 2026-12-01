@@ -28,10 +28,22 @@ export async function uploadMediaToMongo(file: Express.Multer.File, userId: stri
     await bucket.delete(stream.id).catch(() => undefined);
     throw error;
   }
-  const origin = process.env.PUBLIC_API_URL || process.env.RENDER_EXTERNAL_URL;
+  const origin = process.env.PUBLIC_SITE_URL;
   if (!origin) {
     await bucket.delete(stream.id);
-    throw ApiError.internal('PUBLIC_API_URL is required for MongoDB media storage');
+    throw ApiError.internal('PUBLIC_SITE_URL is required for MongoDB media storage');
   }
   return `${origin.replace(/\/+$/, '')}/v1/api/upload/media/${stream.id}`;
+}
+
+export async function readStoredMedia(url: string, userId: string) {
+  const id = new URL(url).pathname.match(/^\/v1\/api\/upload\/media\/([a-f\d]{24})$/i)?.[1];
+  if (!id) return undefined;
+  const bucket = await getMediaBucket();
+  const _id = new mongo.ObjectId(id);
+  const file = await bucket.find({ _id, 'metadata.userId': userId }).next();
+  if (!file) throw ApiError.notFound('Media not found');
+  const chunks: Buffer[] = [];
+  for await (const chunk of bucket.openDownloadStream(_id)) chunks.push(Buffer.from(chunk));
+  return { bytes: new Uint8Array(Buffer.concat(chunks)), mime: String(file.metadata?.contentType || 'application/octet-stream') };
 }
