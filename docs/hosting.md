@@ -62,7 +62,7 @@ The initial Vercel release was uploaded from the prepared branch because Vercel'
 ## Verification
 
 Test the anonymous landing and sign-in pages, protected chat redirect, API health, registration, secure-cookie sign-in, conversation persistence and search, ownership isolation, schedule completion, private upload integrity, sign-out, and streamed AI responses.
-The deployment smoke test exercised these live flows. Repeat attachment tests after changing provider keys or models.
+The deployment smoke test exercised these live flows. Groq text and image analysis passed. Gemini PDF, speech audio, and video analysis also passed: each identified a verification phrase supplied only inside the attachment. Repeat attachment tests after changing provider keys or models.
 
 Google OAuth remains a separate integration; the current sign-in screen uses email and password. It is not enabled by setting a Gemini API key.
 
