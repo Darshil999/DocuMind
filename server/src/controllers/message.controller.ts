@@ -15,6 +15,7 @@ import { getMessagesModel } from "../models/message.model.js";
 import type { IMessage, IMessageMediaItem } from "../models/message.model.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { normalizeDocumentationSlug } from "../constants/documentation.js";
+import { readStoredMedia } from '../functions/gridfs.functions.js';
 
 type MessageInputMedia = {
   url: string;
@@ -38,10 +39,10 @@ async function fetchRemoteMedia(
 }
 
 const DEFAULT_GROQ_VISION_MODEL =
-  "meta-llama/llama-4-scout-17b-16e-instruct";
+  "qwen/qwen3.8-27b";
 
 function userContentIsMultimodal(content: UserContent): boolean {
-  return typeof content !== "string";
+  return Array.isArray(content) && content.some(part => part.type === 'image');
 }
 
 function messagesIncludeMultimodalUserTurns(messages: ModelMessage[]): boolean {
@@ -55,7 +56,7 @@ function groqModelIdSupportsVisionUserContent(modelId: string): boolean {
   return (
     id.includes("llama-4") ||
     id.includes("llama4") ||
-    id.includes("vision")
+    id.includes("vision") || id.includes('qwen3.8')
   );
 }
 
@@ -75,10 +76,15 @@ function mediaItemIsImage(item: MessageInputMedia): boolean {
   );
 }
 
+function mediaItemIsText(item: MessageInputMedia): boolean {
+  return item.mimeType.startsWith('text/') || ['application/json', 'application/xml'].includes(item.mimeType);
+}
+
 async function buildUserContent(
   content: string,
   media: MessageInputMedia[] | undefined,
   provider: string,
+  userId: string,
 ): Promise<UserContent> {
   if (!media?.length) return content;
 
@@ -90,6 +96,18 @@ async function buildUserContent(
 
   for (const item of media) {
     const isImage = mediaItemIsImage(item);
+    const stored = await readStoredMedia(item.url, userId);
+    if (mediaItemIsText(item)) {
+      const file = stored || await fetchRemoteMedia(item.url, item.mimeType);
+      parts.push({ type: 'text', text: `Attachment: ${item.fileName || 'document'}\n${new TextDecoder().decode(file.bytes).slice(0, 60000)}` });
+      continue;
+    }
+    if (stored) {
+      parts.push(isImage
+        ? { type: 'image', image: stored.bytes, mediaType: stored.mime }
+        : { type: 'file', data: stored.bytes, mediaType: stored.mime, filename: item.fileName });
+      continue;
+    }
 
     if (provider === "groq") {
       if (isImage) {
@@ -143,6 +161,7 @@ async function historyToModelMessages(
     media?: MessageInputMedia[];
   }>,
   provider: string,
+  userId: string,
 ): Promise<ModelMessage[]> {
   const messages: ModelMessage[] = [];
 
@@ -161,6 +180,7 @@ async function historyToModelMessages(
         m.content,
         Array.isArray(m.media) ? (m.media as MessageInputMedia[]) : [],
         provider,
+        userId,
       ),
     });
   }
@@ -249,6 +269,22 @@ export const createMessage = async (
       .sort({ createdAt: 1 })
       .lean();
 
+    const needsFileModel = history.some(message => (message.media || []).some(item =>
+      !mediaItemIsImage(item) && !mediaItemIsText(item)));
+    const effectiveProvider = provider === 'groq' && needsFileModel ? 'google' : provider;
+    if (effectiveProvider === 'google' && !process.env.GOOGLE_API_KEY) {
+      throw ApiError.badRequest('PDF, audio, and video analysis requires a free-tier Gemini key in GOOGLE_API_KEY.');
+    }
+    const messages = await historyToModelMessages(
+      history as Array<{ sender: string; content: string; media?: MessageInputMedia[] }>,
+      effectiveProvider,
+      req.userId,
+    );
+    const requestedModel = effectiveProvider !== provider
+      ? (process.env.GOOGLE_MEDIA_MODEL_ID || 'gemini-3.5-flash-lite') : model;
+    const modelIdForProvider = effectiveProvider === 'groq'
+      ? resolveEffectiveGroqModelId(requestedModel, messages) : requestedModel;
+
     res.status(200);
     res.setHeader("Content-Type", "text/event-stream");
     res.setHeader("Cache-Control", "no-cache");
@@ -264,20 +300,6 @@ export const createMessage = async (
 
     let fullText = "";
 
-    const messages = await historyToModelMessages(
-      history as Array<{
-        sender: string;
-        content: string;
-        media?: MessageInputMedia[];
-      }>,
-      provider,
-    );
-
-    const modelIdForProvider =
-      provider === "groq"
-        ? resolveEffectiveGroqModelId(model, messages)
-        : model;
-
     const docName = effectiveDocumentation.charAt(0).toUpperCase() + effectiveDocumentation.slice(1);
     messages.unshift({
       role: "system",
@@ -285,12 +307,15 @@ export const createMessage = async (
     });
 
     const result = streamText({
-      model: resolveModel(provider, modelIdForProvider),
+      model: resolveModel(effectiveProvider, modelIdForProvider),
       messages,
     });
 
     try {
-      for await (const delta of result.textStream) {
+      for await (const part of result.fullStream) {
+        if (part.type === 'error') throw part.error;
+        if (part.type !== 'text-delta') continue;
+        const delta = part.text;
         if (!delta) continue;
 
         fullText += delta;
@@ -301,9 +326,8 @@ export const createMessage = async (
         });
       }
 
-      const assistantContent = fullText.trim().length
-        ? fullText
-        : "I couldn't generate a detailed response for that media. Please try again with another model or prompt.";
+      if (!fullText.trim()) throw new Error('The AI provider returned no text. Please try again.');
+      const assistantContent = fullText;
 
       const assistantMessage = await Message.create({
         conversationId: newConversationId,
@@ -384,3 +408,4 @@ export const getMessagesByConversation = async (
     next(error);
   }
 };
+

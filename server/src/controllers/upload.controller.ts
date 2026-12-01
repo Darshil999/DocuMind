@@ -2,6 +2,10 @@ import type { NextFunction, Request, Response } from "express";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { uploadImageToAwsS3 } from "../functions/upload.functions.js";
+import { getMediaBucket, uploadMediaToMongo } from "../functions/gridfs.functions.js";
+import { mongo } from 'mongoose';
+import { unlink } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
 
 const ALLOWED_MIME_PREFIXES = [
     "image/",
@@ -55,7 +59,9 @@ export const uploadMedia = async (
             throw ApiError.badRequest("File size must be <= 25MB");
         }
 
-        const url = await uploadImageToAwsS3(
+        const url = process.env.MEDIA_STORAGE === 'mongodb'
+          ? await uploadMediaToMongo(file, req.userId)
+          : await uploadImageToAwsS3(
             file.path,
             file.originalname,
             "documind/media",
@@ -75,5 +81,29 @@ export const uploadMedia = async (
         );
     } catch (error) {
         next(error);
+    } finally {
+        if (req.file?.path) await unlink(req.file.path).catch(() => undefined);
+    }
+};
+
+// Browser downloads require the session and ownership of the uploaded file.
+export const downloadMedia = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+        const id = String(req.params.mediaId);
+        if (!/^[a-f\d]{24}$/i.test(id)) throw ApiError.notFound('Media not found');
+        const bucket = await getMediaBucket();
+        const _id = new mongo.ObjectId(id);
+        const file = await bucket.find({ _id, 'metadata.userId': req.userId }).next();
+        if (!file) throw ApiError.notFound('Media not found');
+        res.setHeader('Content-Type', file.metadata?.contentType || 'application/octet-stream');
+        res.setHeader('Content-Length', file.length);
+        res.setHeader('Content-Disposition', 'attachment');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+        res.setHeader('Cache-Control', 'private, max-age=3600');
+        await pipeline(bucket.openDownloadStream(_id), res);
+    } catch (error) {
+        if (res.headersSent) res.destroy();
+        else next(error);
     }
 };

@@ -8,6 +8,7 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "tsx watch --env-file=.env.dev src/server.ts",
     "build": "tsc",
+    "start": "node dist/server.js",
     "start:api": "APP_MODE=api node dist/server.js",
     "start:worker": "APP_MODE=worker node dist/queues/worker/index.js",
     "dev:api": "APP_MODE=api tsx watch --env-file=.env.dev src/server.ts",

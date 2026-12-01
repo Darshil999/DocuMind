@@ -40,6 +40,7 @@ export const auth = async (
       if (error instanceof jwt.TokenExpiredError) {
         throw ApiError.unauthorized('Access Token expired');
       }
+      throw ApiError.unauthorized('Invalid token');
     }
     next();
   } catch (error: any) {

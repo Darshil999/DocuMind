@@ -24,9 +24,13 @@ const app = express();
 const dir = path.join(__dirname, '../public/images');
 dotenv.config({ path: path.join(__dirname, '../.env.dev') });
 const mode = process.env.APP_MODE || 'api';
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:3000')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean);
 app.use(
     cors({
-        origin: ['http://localhost:3000'],
+        origin: allowedOrigins,
         methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
         allowedHeaders: ['Content-Type', 'Authorization', 'x-refresh-token'],
         credentials: true,
