@@ -28,3 +28,13 @@ services:
         value: 30d
       - key: GROQ_API_KEY
         sync: false
+      - key: GROQ_VISION_MODEL_ID
+        value: qwen/qwen3.8-27b
+      - key: GOOGLE_MEDIA_MODEL_ID
+        value: gemini-3.5-flash-lite
+      - key: GOOGLE_API_KEY
+        sync: false
+      - key: MEDIA_STORAGE
+        value: mongodb
+      - key: PUBLIC_SITE_URL
+        sync: false
