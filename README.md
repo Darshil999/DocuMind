@@ -106,6 +106,10 @@ Express server mounts the corresponding routes under `/v1/api`.
 
 ## Key Engineering Highlights
 
+For Vercel, Render, and MongoDB Atlas deployment instructions, see
+[free-tier hosting](docs/hosting.md). The repository includes a Render
+Blueprint and Vercel configuration.
+
 - Provider selection is isolated behind a small AI model resolver, allowing OpenAI, Groq, Anthropic, and Google models to share the same chat flow.
 - Chat responses are streamed incrementally with SSE while completed assistant messages are persisted.
 - Mongoose models and connection helpers keep users, conversations, messages, and schedule items tied to the authenticated user.

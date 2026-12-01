@@ -5,24 +5,36 @@ import fs from "fs";
 import { ApiError } from "../utils/ApiError.js";
 import logger from "../utils/Logger.js";
 
-const s3 = new S3({
-    endpoint: `https://${process.env.DO_SPACES_REGION}.digitaloceanspaces.com`,
-    region: process.env.DO_SPACES_REGION!,
-    credentials: {
-        accessKeyId: process.env.DO_SPACES_KEY!,
-        secretAccessKey: process.env.DO_SPACES_SECRET!,
-    },
-});
+let s3: S3 | undefined;
+let awsS3Client: S3Client | undefined;
 
-const awsS3Client = new S3Client({
-    region: process.env.AWS_REGION,
-    credentials: process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY
-        ? {
-            accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-            secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-        }
-        : undefined,
-});
+function getSpacesClient(): S3 {
+    if (s3) return s3;
+    const { DO_SPACES_REGION: region, DO_SPACES_KEY: accessKeyId, DO_SPACES_SECRET: secretAccessKey, DO_SPACES_BUCKET: bucket } = process.env;
+    if (!region || !accessKeyId || !secretAccessKey || !bucket) {
+        throw ApiError.internal("DigitalOcean Spaces storage is not configured");
+    }
+    s3 = new S3({
+        endpoint: `https://${region}.digitaloceanspaces.com`,
+        region,
+        credentials: { accessKeyId, secretAccessKey },
+    });
+    return s3;
+}
+
+function getAwsS3Client(): S3Client {
+    if (awsS3Client) return awsS3Client;
+    awsS3Client = new S3Client({
+        region: process.env.AWS_REGION,
+        credentials: process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY
+            ? {
+                accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+                secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+            }
+            : undefined,
+    });
+    return awsS3Client;
+}
 
 export async function uploadFilePathToS3(
     filePath: string,
@@ -31,6 +43,7 @@ export async function uploadFilePathToS3(
     folder: string = "documind/uploads",
     deleteFile: boolean = true
 ): Promise<string> {
+    const client = getSpacesClient();
     if (!fs.existsSync(filePath)) {
         throw ApiError.internal(`File not found before upload: ${filePath}`);
     }
@@ -48,7 +61,7 @@ export async function uploadFilePathToS3(
         Metadata: metaData,
     });
     try {
-        await s3.send(command);
+        await client.send(command);
         if (deleteFile) {
             try {
                 await fs.promises.unlink(filePath);
@@ -84,7 +97,7 @@ export async function uploadImageToAwsS3(
     const fileStream = fs.createReadStream(filePath);
 
     try {
-        await awsS3Client.send(
+        await getAwsS3Client().send(
             new PutObjectCommand({
                 Bucket: bucket,
                 Key: key,
