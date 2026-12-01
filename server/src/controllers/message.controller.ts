@@ -15,6 +15,7 @@ import { getMessagesModel } from "../models/message.model.js";
 import type { IMessage, IMessageMediaItem } from "../models/message.model.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { normalizeDocumentationSlug } from "../constants/documentation.js";
+import { readStoredMedia } from '../functions/gridfs.functions.js';
 
 type MessageInputMedia = {
   url: string;
@@ -79,6 +80,7 @@ async function buildUserContent(
   content: string,
   media: MessageInputMedia[] | undefined,
   provider: string,
+  userId: string,
 ): Promise<UserContent> {
   if (!media?.length) return content;
 
@@ -90,6 +92,13 @@ async function buildUserContent(
 
   for (const item of media) {
     const isImage = mediaItemIsImage(item);
+    const stored = await readStoredMedia(item.url, userId);
+    if (stored) {
+      parts.push(isImage
+        ? { type: 'image', image: stored.bytes, mediaType: stored.mime }
+        : { type: 'file', data: stored.bytes, mediaType: stored.mime, filename: item.fileName });
+      continue;
+    }
 
     if (provider === "groq") {
       if (isImage) {
@@ -143,6 +152,7 @@ async function historyToModelMessages(
     media?: MessageInputMedia[];
   }>,
   provider: string,
+  userId: string,
 ): Promise<ModelMessage[]> {
   const messages: ModelMessage[] = [];
 
@@ -161,6 +171,7 @@ async function historyToModelMessages(
         m.content,
         Array.isArray(m.media) ? (m.media as MessageInputMedia[]) : [],
         provider,
+        userId,
       ),
     });
   }
@@ -271,6 +282,7 @@ export const createMessage = async (
         media?: MessageInputMedia[];
       }>,
       provider,
+      req.userId,
     );
 
     const modelIdForProvider =
